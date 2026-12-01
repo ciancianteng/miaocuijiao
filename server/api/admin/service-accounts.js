@@ -178,9 +178,9 @@ function calcOrderCommissionLocal(orders, config, settlementsByOrderId = {}) {
   }
   return Math.max(0, round(fromLedger + flat + percent - clawback));
 }
-async function rows() {
+async function rows(opts = {}) {
   const today = shanghaiToday();
-  const month = shanghaiMonth();
+  const month = String(opts.month || shanghaiMonth()).slice(0, 7) || shanghaiMonth();
   const [staff, orders, conversations, reports, receptions] = await Promise.all([
     supabaseJson(restUrl("profiles", "?role=eq.customer_service&order=created_at.desc&limit=500"), { headers: serviceHeaders() }),
     supabaseJson(restUrl("orders", "?order=created_at.desc&limit=1000"), { headers: serviceHeaders() }).catch(() => []),
@@ -275,13 +275,19 @@ async function rows() {
     const lateCount = monthRows.filter((r) => r.isLate).length;
     const earlyLeaveCount = monthRows.filter((r) => r.isEarlyLeave).length;
     const attendedDates = monthAttendance.filter((r) => !!r.shift_start).map((r) => String(r.report_date));
+    const hasHistorySource = monthAttendance.some((r) => !!r.shift_start);
     const absence = workApi
-      ? workApi.monthAbsence(staffConfig, attendedDates, month, today)
-      : { count: Math.max(0, num(staffConfig.standardDays || 22) - actualDays), dates: [] };
+      ? workApi.monthAbsence(staffConfig, attendedDates, month, today, { hasHistorySource })
+      : { count: 0, dates: [], expectedDays: 0, unverified: !hasHistorySource && month < shanghaiMonth() };
     const absenceCount = absence.count;
-    const hasWorkDays = Array.isArray(staffConfig.workDays) && staffConfig.workDays.length > 0;
+    const expectedDays = num(absence.expectedDays);
     const allPerfect =
-      (hasWorkDays || actualDays >= num(staffConfig.standardDays || 22)) && actualDays > 0 && !lateCount && !earlyLeaveCount && !absenceCount;
+      expectedDays > 0 &&
+      actualDays >= expectedDays &&
+      !lateCount &&
+      !earlyLeaveCount &&
+      !absenceCount &&
+      !absence.unverified;
     const normalCount = monthRows.filter((r) => r.fullAttendance).length;
     const monthOrders = ownOrders.filter((o) => String(o.created_at || "").slice(0, 7) === month);
     const monthReceptions = ownReceptions.filter((r) => String(r.started_at || "").slice(0, 7) === month);
@@ -336,23 +342,37 @@ async function rows() {
         updatedByName: staffConfig.updatedByName || "",
       },
       attendanceSummary: {
+        month,
+        expected: expectedDays,
+        actual: actualDays,
         normal: normalCount,
         late: lateCount,
         early: earlyLeaveCount,
+        absent: absenceCount,
         missing: absenceCount,
-        missingDates: absence.dates,
+        missingDates: absence.dates || [],
+        restDayCount: (absence.restDays || []).length,
+        unverified: !!absence.unverified,
+        unverifiedHint: absence.unverified ? "缺少历史打卡数据，待核实" : "",
+        overtimeHours: 0,
       },
+      wageMonth: month,
       wageDetail: {
+        month,
         baseSalary: num(staffConfig.baseSalary || 0),
         receptionBonus,
         orderCommission,
         nightShiftAllowance,
+        overtimeAllowance: num(staffConfig.overtimeAllowance || 0),
         attendanceBonus,
         lateDeduction,
         absenceDeduction,
         earlyLeaveDeduction,
         otherAdjustment,
+        penaltyTotal,
         totalSalary: estimatedSalary,
+        status: "pending_review",
+        statusLabel: "待审核",
         formula: `底薪${num(staffConfig.baseSalary || 0)}+接待${receptionBonus}+提成${orderCommission}+夜班${nightShiftAllowance}+全勤${attendanceBonus}+其他${otherAdjustment}-扣款${penaltyTotal}=${estimatedSalary}`,
       },
     });
@@ -463,21 +483,91 @@ export default async function handler(req, res) {
     const adminProfile = await requireAdmin(req);
     if (req.method === "GET") {
       const action = String(req.query.action || "list");
+      const monthQ = String(req.query.month || "").trim();
       if (action === "attendance_history") {
         const workApi = await import("../_customer-service-work.js");
         const history = await workApi.listAttendanceHistory({
-          month: String(req.query.month || "").trim(),
+          month: monthQ,
           serviceId: String(req.query.serviceId || req.query.service_id || "").trim(),
         });
-        return json(res, 200, { ok: true, configured: true, history });
+        return json(res, 200, { ok: true, configured: true, history, month: monthQ || shanghaiMonth() });
       }
       if (action === "commission_config") {
         const workApi = await import("../_customer-service-work.js");
         const config = await workApi.getGlobalCommissionConfig();
         return json(res, 200, { ok: true, configured: true, config });
       }
-      const accounts = await rows();
-      return json(res, 200, { ok: true, configured: true, accounts, stats: accounts });
+      if (action === "payrolls_by_month" || action === "wages_by_month") {
+        const month = monthQ || shanghaiMonth();
+        const accounts = await rows({ month });
+        const payrollRows = await supabaseJson(
+          restUrl(
+            "staff_payrolls",
+            `?period_start=gte.${month}-01&period_start=lte.${month}-31&order=updated_at.desc&limit=500`
+          ),
+          { headers: serviceHeaders() }
+        ).catch(() => []);
+        const byStaff = {};
+        (payrollRows || []).forEach((p) => {
+          const sid = p.staff_id;
+          if (!byStaff[sid]) byStaff[sid] = p;
+        });
+        const PAY_LABEL = {
+          draft: "待审核",
+          pending_review: "待审核",
+          pending_friday: "待审核",
+          submitted: "待审核",
+          reviewing: "待审核",
+          approved: "已确认工资",
+          approved_pending_pay: "已确认工资",
+          pending_payment: "已确认工资",
+          paying: "已发放",
+          paid: "已发放",
+          paid_pending_receipt: "已发放",
+          completed: "客服已确认收款",
+          rejected: "已驳回",
+          cancelled: "已取消",
+          pay_failed: "打款失败",
+        };
+        const cards = accounts.map((a) => {
+          const p = byStaff[a.id];
+          const d = a.wageDetail || {};
+          const status = p ? String(p.status || "") : "pending_review";
+          return {
+            ...a,
+            payrollId: p?.id || "",
+            payrollNo: p?.payroll_no || "",
+            wageStatus: status,
+            wageStatusLabel: PAY_LABEL[status] || status || "待审核",
+            locked: ["approved", "approved_pending_pay", "pending_payment", "paying", "paid", "paid_pending_receipt", "completed"].includes(status),
+            netSalaryRm: p ? num(p.net_salary_rm) : num(d.totalSalary),
+            adjustReason: p?.adjust_reason || "",
+            configSnapshot: p?.config_snapshot || null,
+            paymentRegisteredAt: p?.payment_registered_at || p?.paid_at || "",
+            receiptConfirmedAt: p?.receipt_confirmed_at || p?.completed_at || "",
+            paymentVoucherPath: p?.payment_voucher_path || "",
+          };
+        });
+        return json(res, 200, { ok: true, configured: true, month, accounts: cards, payrolls: payrollRows || [] });
+      }
+      if (action === "attendance_admin_logs") {
+        const sid = String(req.query.serviceId || req.query.service_id || "").trim();
+        const q = sid
+          ? `?service_id=eq.${encodeURIComponent(sid)}&order=created_at.desc&limit=100`
+          : `?order=created_at.desc&limit=100`;
+        const logs = await supabaseJson(restUrl("cs_attendance_admin_logs", q), { headers: serviceHeaders() }).catch(() => []);
+        return json(res, 200, { ok: true, logs: logs || [] });
+      }
+      if (action === "leaves") {
+        const month = monthQ || shanghaiMonth();
+        const sid = String(req.query.serviceId || req.query.service_id || "").trim();
+        let q = `?leave_date=gte.${month}-01&leave_date=lte.${month}-31&order=leave_date.desc&limit=300`;
+        if (sid) q = `?service_id=eq.${encodeURIComponent(sid)}&leave_date=gte.${month}-01&leave_date=lte.${month}-31&order=leave_date.desc&limit=200`;
+        const leaves = await supabaseJson(restUrl("cs_attendance_leaves", q), { headers: serviceHeaders() }).catch(() => []);
+        return json(res, 200, { ok: true, month, leaves: leaves || [] });
+      }
+      const accounts = await rows({ month: monthQ || shanghaiMonth() });
+      return json(res, 200, { ok: true, configured: true, accounts, stats: accounts, month: monthQ || shanghaiMonth() });
     }
     const body = await parseBody(req);
     const action = String(body.action || "");
@@ -546,6 +636,87 @@ export default async function handler(req, res) {
     if (action === "delete") {
       await remove(String(body.id || ""));
       return json(res, 200, { ok: true, message: "客服账号已删除。" });
+    }
+    if (action === "makeup_punch" || action === "adjust_punch") {
+      const workApi = await import("../_customer-service-work.js");
+      const result = await workApi.adminUpsertAttendanceSession({
+        serviceId: body.serviceId || body.service_id || body.id,
+        sessionId: body.sessionId || body.session_id || "",
+        workDate: body.workDate || body.date,
+        clockInAt: body.clockInAt || body.clock_in_at,
+        clockOutAt: body.clockOutAt || body.clock_out_at,
+        sessionType: body.sessionType || body.session_type,
+        note: body.note,
+        reason: body.reason || body.adminNote,
+        operatorId: adminProfile.id,
+        operatorName: adminProfile.display_name || adminProfile.email || "",
+      });
+      return json(res, 200, {
+        ok: true,
+        message: action === "makeup_punch" ? "补卡已保存（已写操作日志）。" : "打卡已修正（已写操作日志）。",
+        ...result,
+      });
+    }
+    if (action === "confirm_attendance_exception") {
+      const workApi = await import("../_customer-service-work.js");
+      await workApi.adminConfirmAttendanceException({
+        serviceId: body.serviceId || body.service_id || body.id,
+        workDate: body.workDate || body.date,
+        reason: body.reason || body.adminNote,
+        beforeStatus: body.beforeStatus,
+        operatorId: adminProfile.id,
+        operatorName: adminProfile.display_name || adminProfile.email || "",
+      });
+      return json(res, 200, { ok: true, message: "异常考勤已确认并记入操作日志。" });
+    }
+    if (action === "create_leave") {
+      const serviceId = String(body.serviceId || body.service_id || body.id || "").trim();
+      const leaveDate = String(body.leaveDate || body.date || "").slice(0, 10);
+      const reason = String(body.reason || "").trim();
+      if (!serviceId || !/^\d{4}-\d{2}-\d{2}$/.test(leaveDate)) {
+        return json(res, 400, { ok: false, message: "请指定客服与请假日期。" });
+      }
+      const rowsLeave = await supabaseJson(restUrl("cs_attendance_leaves"), {
+        method: "POST",
+        headers: serviceHeaders(),
+        body: JSON.stringify({
+          service_id: serviceId,
+          leave_date: leaveDate,
+          leave_type: String(body.leaveType || body.leave_type || "personal"),
+          status: body.autoApprove === false ? "pending" : "approved",
+          reason,
+          admin_note: String(body.adminNote || ""),
+          decided_by: body.autoApprove === false ? null : adminProfile.id,
+          decided_at: body.autoApprove === false ? null : new Date().toISOString(),
+          created_by: adminProfile.id,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }),
+      });
+      const workApi = await import("../_customer-service-work.js");
+      await workApi.writeAttendanceAdminLog({
+        serviceId,
+        action: "create_leave",
+        targetType: "cs_attendance_leaves",
+        targetId: rowsLeave?.[0]?.id || "",
+        workDate: leaveDate,
+        after: rowsLeave?.[0] || {},
+        reason,
+        operatorId: adminProfile.id,
+        operatorName: adminProfile.display_name || adminProfile.email || "",
+      });
+      return json(res, 200, { ok: true, message: "请假已登记。", leave: rowsLeave?.[0] || null });
+    }
+    if (action === "decide_leave") {
+      const workApi = await import("../_customer-service-work.js");
+      const leave = await workApi.adminDecideLeave({
+        id: body.leaveId || body.id,
+        status: body.status,
+        adminNote: body.adminNote || body.reason,
+        operatorId: adminProfile.id,
+        operatorName: adminProfile.display_name || adminProfile.email || "",
+      });
+      return json(res, 200, { ok: true, message: "请假审批已更新。", leave });
     }
     return json(res, 400, { ok: false, message: "未知客服账号操作。" });
   } catch (error) {

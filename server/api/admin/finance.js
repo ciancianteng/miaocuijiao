@@ -1722,10 +1722,22 @@ export default async function handler(req, res) {
       if (!/draft|pending_review|pending_friday|submitted|reviewing|rolled_over|pending/.test(row.status)) {
         return json(res, 400, { ok: false, message: "当前状态不可审核" });
       }
+      // Freeze salary rules at confirm time so later config edits cannot rewrite this payroll.
+      let configSnapshot = row.config_snapshot && Object.keys(row.config_snapshot || {}).length ? row.config_snapshot : null;
+      if (!configSnapshot) {
+        try {
+          const workApi = await import("../_customer-service-work.js");
+          const draft = await workApi.payrollDraftFromAttendance(row.staff_id, row.period_start, row.period_end);
+          configSnapshot = draft.configSnapshot || workApi.snapshotSalaryConfig({});
+        } catch (_) {
+          configSnapshot = row.config_snapshot || {};
+        }
+      }
       const patched = await companionDb("staff_payrolls", `?id=eq.${encodeURIComponent(id)}`, {
         method: "PATCH",
         body: JSON.stringify({
           status: "pending_payment",
+          config_snapshot: configSnapshot,
           approved_at: nowIso(),
           approved_by: body.adminId || adminProfile.id || null,
           reviewed_at: nowIso(),
@@ -1748,16 +1760,153 @@ export default async function handler(req, res) {
         targetId: id,
         operatorId: body.adminId || adminProfile.id || null,
         operatorRole: adminRole,
+        after: { status: "pending_payment", configSnapshot: true },
       });
       await insertStaffNotification({
         staffId: row.staff_id,
         category: "payroll",
-        title: "工资单已审核通过",
-        body: `工资单 ${row.payroll_no || id}（${row.period_start} ~ ${row.period_end}）已审核通过，应发 RM ${money(row.net_salary_rm)}，等待平台打款（预计 ${row.settlement_date || ""}）。`,
+        title: "工资单已确认",
+        body: `工资单 ${row.payroll_no || id}（${row.period_start} ~ ${row.period_end}）已确认工资，应发 RM ${money(row.net_salary_rm)}。确认发放仅表示登记付款，不代表银行转账已成功。`,
         href: "/customer-service/reports/",
         noticeKey: `payroll-approved-${id}`,
       });
-      return json(res, 200, { ok: true, message: "工资已通过，进入待付款", item: patched?.[0] });
+      return json(res, 200, { ok: true, message: "已确认工资（已锁定，禁止自动覆盖）", item: patched?.[0] });
+    }
+
+    if (action === "adjust_payroll") {
+      const id = String(body.id || body.payrollId || "").trim();
+      const reason = String(body.reason || body.adjustReason || body.adjust_reason || "").trim();
+      if (!id) return json(res, 400, { ok: false, message: "缺少工资单 id" });
+      if (!reason) return json(res, 400, { ok: false, message: "人工调整工资必须填写原因" });
+      const rows = await companionDb("staff_payrolls", `?id=eq.${encodeURIComponent(id)}&limit=1`);
+      const row = rows?.[0];
+      if (!row) return json(res, 404, { ok: false, message: "工资单不存在" });
+      if (/paid|paid_pending_receipt|completed|paying/.test(String(row.status || ""))) {
+        return json(res, 400, { ok: false, message: "已发放或已确认收款的工资不可再改金额" });
+      }
+      if (/pending_payment|approved|approved_pending_pay/.test(String(row.status || "")) && body.force !== true) {
+        return json(res, 400, { ok: false, message: "已确认工资已锁定；如需改动请先驳回重开（禁止自动覆盖）" });
+      }
+      const base = body.baseSalaryRm != null ? money(body.baseSalaryRm) : money(row.base_salary_rm);
+      const bonus = body.bonusRm != null ? money(body.bonusRm) : money(row.bonus_rm);
+      const deduction = body.deductionRm != null ? money(body.deductionRm) : money(row.deduction_rm);
+      const adjustAmount = body.adjustAmountRm != null ? money(body.adjustAmountRm) : money(row.adjust_amount_rm || 0);
+      const net =
+        body.netSalaryRm != null
+          ? money(body.netSalaryRm)
+          : Math.max(0, base + bonus + adjustAmount - deduction);
+      const breakdown = {
+        ...(row.wage_breakdown && typeof row.wage_breakdown === "object" ? row.wage_breakdown : {}),
+        baseSalaryRm: base,
+        bonusRm: bonus,
+        deductionRm: deduction,
+        adjustAmountRm: adjustAmount,
+        netSalaryRm: net,
+        adjustReason: reason,
+        adjustedAt: nowIso(),
+        adjustedBy: body.adminId || adminProfile.id || null,
+      };
+      const patched = await companionDb("staff_payrolls", `?id=eq.${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          base_salary_rm: base,
+          bonus_rm: bonus,
+          deduction_rm: deduction,
+          adjust_amount_rm: adjustAmount,
+          adjust_reason: reason,
+          net_salary_rm: net,
+          wage_breakdown: breakdown,
+          updated_at: nowIso(),
+        }),
+      }).catch(async (err) => {
+        // Older schema without adjust columns
+        return companionDb("staff_payrolls", `?id=eq.${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            base_salary_rm: base,
+            bonus_rm: bonus,
+            deduction_rm: deduction,
+            net_salary_rm: net,
+            note: `${row.note || ""}\n[调整] ${reason}`.trim(),
+            updated_at: nowIso(),
+          }),
+        });
+      });
+      await writeAdminLog({
+        module: "finance",
+        action: "adjust_payroll",
+        targetType: "staff_payroll",
+        targetId: id,
+        operatorId: body.adminId || adminProfile.id || null,
+        operatorRole: adminRole,
+        reason,
+        after: { netSalaryRm: net, adjustAmountRm: adjustAmount },
+      });
+      return json(res, 200, { ok: true, message: "工资已人工调整（已记录原因）", item: patched?.[0] });
+    }
+
+    if (action === "register_payroll_payment") {
+      // Register offline payment + optional voucher. Does NOT claim bank transfer auto-success.
+      const id = String(body.id || body.payrollId || "").trim();
+      if (!id) return json(res, 400, { ok: false, message: "缺少工资单 id" });
+      const rows = await companionDb("staff_payrolls", `?id=eq.${encodeURIComponent(id)}&limit=1`);
+      const row = rows?.[0];
+      if (!row) return json(res, 404, { ok: false, message: "工资单不存在" });
+      if (/completed/.test(String(row.status || ""))) {
+        return json(res, 400, { ok: false, message: "客服已确认收款，禁止重复发放/入账" });
+      }
+      if (/paid|paid_pending_receipt/.test(String(row.status || "")) && body.force !== true) {
+        return json(res, 400, { ok: false, message: "已登记发放，禁止重复发放" });
+      }
+      if (!/pending_payment|approved|approved_pending_pay|paying/.test(String(row.status || ""))) {
+        return json(res, 400, { ok: false, message: "请先确认工资后再登记付款" });
+      }
+      const voucherPath = String(body.voucherPath || body.paymentVoucherPath || body.receiptUrl || "").trim();
+      const paidAt = nowIso();
+      const patched = await companionDb("staff_payrolls", `?id=eq.${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          status: "paid_pending_receipt",
+          paid_at: paidAt,
+          payment_registered_at: paidAt,
+          payment_registered_by: body.adminId || adminProfile.id || null,
+          payment_voucher_path: voucherPath || row.payment_voucher_path || "",
+          updated_at: paidAt,
+        }),
+      }).catch(async () =>
+        companionDb("staff_payrolls", `?id=eq.${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            status: "paid_pending_receipt",
+            paid_at: paidAt,
+            updated_at: paidAt,
+            note: `${row.note || ""}\n[付款登记] 管理员已登记线下付款（非银行自动成功）`.trim(),
+          }),
+        })
+      );
+      await writeAdminLog({
+        module: "finance",
+        action: "register_payroll_payment",
+        targetType: "staff_payroll",
+        targetId: id,
+        operatorId: body.adminId || adminProfile.id || null,
+        operatorRole: adminRole,
+        reason: body.reason || "登记已付款（非银行自动到账）",
+        after: { amount: money(row.net_salary_rm), voucherPath, status: "paid_pending_receipt" },
+      });
+      await insertStaffNotification({
+        staffId: row.staff_id,
+        category: "payroll",
+        title: "工资已登记发放",
+        body: `工资单 ${row.payroll_no || id} 管理员已登记付款 RM ${money(row.net_salary_rm)}（登记≠银行自动到账）。请在工资中心确认收款，或反馈金额异常。`,
+        href: "/customer-service/reports/",
+        noticeKey: `payroll-paid-reg-${id}`,
+      });
+      return json(res, 200, {
+        ok: true,
+        message: "已登记付款（未宣称银行转账成功），等待客服确认收款",
+        item: patched?.[0],
+      });
     }
 
     if (action === "start_review_payroll") {
@@ -1851,7 +2000,9 @@ export default async function handler(req, res) {
           periodEnd = periodEnd || draft.periodEnd;
           if (!note) note = draft.note || "";
           if (draft.salary) {
-            body._salaryDraft = draft.salary;
+            body._salaryDraft = { ...draft.salary, configSnapshot: draft.configSnapshot || null };
+          } else if (draft.configSnapshot) {
+            body._salaryDraft = { configSnapshot: draft.configSnapshot };
           }
         } catch (_) {}
       }
@@ -1895,6 +2046,7 @@ export default async function handler(req, res) {
         commission_rm: commissionRm,
         cat_food_reward_rm: catFoodRewardRm,
         wage_breakdown: wageBreakdown,
+        config_snapshot: body.configSnapshot || (body._salaryDraft && body._salaryDraft.configSnapshot) || {},
         payment_account_snapshot: body.paymentAccount || body.payment_account_snapshot || {},
         status: "pending_friday",
         note,
@@ -1914,6 +2066,7 @@ export default async function handler(req, res) {
         delete insertPayload.commission_rm;
         delete insertPayload.cat_food_reward_rm;
         delete insertPayload.wage_breakdown;
+        delete insertPayload.config_snapshot;
         delete insertPayload.settlement_date;
         delete insertPayload.submitted_at;
         rows = await companionDb("staff_payrolls", "", {

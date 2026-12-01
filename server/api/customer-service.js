@@ -5937,6 +5937,58 @@ async function handler(req, res) { if (!hasDb()) return json(res, req.method ===
       });
       return json(res, 200, { ok: true, message: "工资申诉已提交，等待管理员处理。", appeal: inserted[0] || null });
     }
+if (action === "confirm_payroll_receipt" || action === "confirm_salary_received") {
+      const payrollId = String(body.payrollId || body.payroll_id || body.id || "").trim();
+      if (!payrollId) return json(res, 400, { ok: false, message: "请选择工资单。" });
+      const rows = await maybeRows(
+        "staff_payrolls",
+        `?id=eq.${encodeURIComponent(payrollId)}&staff_id=eq.${encodeURIComponent(service.profile.id)}&limit=1`
+      );
+      const row = rows[0];
+      if (!row) return json(res, 404, { ok: false, message: "工资单不存在。" });
+      if (String(row.status || "") === "completed") {
+        return json(res, 200, { ok: true, message: "已确认收款，无需重复操作。", duplicate: true, item: row });
+      }
+      if (!/paid|paid_pending_receipt/.test(String(row.status || ""))) {
+        return json(res, 400, { ok: false, message: "仅已登记发放的工资单可确认收款。" });
+      }
+      const confirmedAt = nowIso();
+      let patched;
+      try {
+        patched = await supabaseJson(restUrl("staff_payrolls", `?id=eq.${encodeURIComponent(payrollId)}`), {
+          method: "PATCH",
+          headers: serviceHeaders(),
+          body: JSON.stringify({
+            status: "completed",
+            completed_at: confirmedAt,
+            receipt_confirmed_at: confirmedAt,
+            receipt_confirmed_by: service.profile.id,
+            updated_at: confirmedAt,
+          }),
+        });
+      } catch (_) {
+        patched = await supabaseJson(restUrl("staff_payrolls", `?id=eq.${encodeURIComponent(payrollId)}`), {
+          method: "PATCH",
+          headers: serviceHeaders(),
+          body: JSON.stringify({
+            status: "completed",
+            completed_at: confirmedAt,
+            updated_at: confirmedAt,
+          }),
+        });
+      }
+      return json(res, 200, {
+        ok: true,
+        message: "已确认收到工资。",
+        item: patched?.[0] || { ...row, status: "completed", completed_at: confirmedAt },
+      });
+    }
+    if (action === "work_data_by_month") {
+      const month = String(body.month || req.query?.month || "").trim().slice(0, 7);
+      const workApi = await import("./_customer-service-work.js");
+      const workData = await workApi.loadServiceWorkData(service.profile.id, { month: month || undefined });
+      return json(res, 200, { ok: true, month: month || undefined, workData });
+    }
     if (action === "urge_companion" || action === "remind_companion") {
       const order = await orderById(String(body.id || body.order_id || ""));
       if (!order) return json(res, 404, { ok: false, message: "订单不存在。" });

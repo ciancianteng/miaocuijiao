@@ -533,8 +533,18 @@ await test("#22 missing days: Mon–Fri schedule counts only scheduled past days
   const out = w.monthAbsence(cfg, ["2026-10-01", "2026-10-05"], "2026-10", "2026-10-08");
   assert.deepEqual(out.dates, ["2026-10-02", "2026-10-06", "2026-10-07"]);
   assert.equal(out.count, 3);
-  assert.equal(w.monthAbsence({ standardDays: 22 }, ["2026-10-01", "2026-10-05"], "2026-10", "2026-10-08").count, 20);
+  // No workDays: default Mon–Fri past days only (never fixed 22 − attended, never future).
+  const legacy = w.monthAbsence({ standardDays: 22 }, ["2026-10-01", "2026-10-05"], "2026-10", "2026-10-08");
+  assert.deepEqual(legacy.dates, ["2026-10-02", "2026-10-06", "2026-10-07"]);
+  assert.equal(legacy.count, 3);
+  assert.equal(legacy.usedDefaultSchedule, true);
+  // Future month / unfinished days must not inflate absence.
+  assert.equal(w.monthAbsence(cfg, [], "2026-10", "2026-10-01").count, 0);
   assert.equal(w.monthAbsence({ ...cfg, attendanceEnabled: false }, [], "2026-10", "2026-10-08").count, 0);
+  // Missing history on a closed month → 待核实, not auto-absent.
+  const unverified = w.monthAbsence(cfg, [], "2026-09", "2026-10-08", { hasHistorySource: false });
+  assert.equal(unverified.unverified, true);
+  assert.equal(unverified.count, 0);
 });
 await test("#22 attendance day: Sunday off-schedule and attendance-off never count late", async () => {
   const w = await import("../server/api/_customer-service-work.js");

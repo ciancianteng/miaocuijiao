@@ -14,6 +14,11 @@
     attendanceLoading: false,
     attendanceError: "",
     attendanceLoaded: false,
+    wageMonth: "",
+    wageRows: [],
+    wageLoading: false,
+    wageError: "",
+    wageLoaded: false,
   };
 
   function esc(v) {
@@ -160,6 +165,10 @@
       if (action === "attendance_history") {
         if (state.attendanceMonth) q += "&month=" + encodeURIComponent(state.attendanceMonth);
       }
+      if (action === "payrolls_by_month" || action === "wages_by_month" || action === "list") {
+        var wm = state.wageMonth || state.attendanceMonth;
+        if (wm) q += "&month=" + encodeURIComponent(wm);
+      }
       return done(fetchFn(q, opts).then(parse));
     }
     opts.body = JSON.stringify(Object.assign({ action: action }, body || {}));
@@ -246,6 +255,9 @@
     if (name === "attendance" && opts.fetchAttendance && !state.attendanceLoading) {
       loadAttendanceHistory(false);
     }
+    if (name === "wages" && opts.fetchAttendance && !state.wageLoading) {
+      loadWages(false);
+    }
   }
   function setPanel(name, forceOpen) {
     var next = name || "";
@@ -281,14 +293,14 @@
           return (
             '<div class="cs-acc-item" data-cs-acc="' +
             t[0] +
-            '" style="border:1px solid rgba(255,255,255,.12);border-radius:10px;min-width:0;max-width:100%">' +
-            '<button type="button" class="mini-btn' +
+            '">' +
+            '<button type="button" class="mini-btn cs-acc-toggle' +
             (open ? " primary-lite" : "") +
             '" data-cs-panel="' +
             t[0] +
             '" aria-expanded="' +
             (open ? "true" : "false") +
-            '" style="width:100%;justify-content:space-between;display:flex;border-radius:0;padding:12px 14px">' +
+            '">' +
             "<span>" +
             esc(t[1]) +
             "</span><span aria-hidden=\"true\">" +
@@ -454,126 +466,177 @@
     else renderCsCommission();
   };
   function wageStatusLabel(row) {
+    if (row && row.wageStatusLabel) return row.wageStatusLabel;
     var d = (row && row.wageDetail) || {};
-    var raw = String((row && (row.wageStatus || row.salaryStatus)) || d.status || "pending").toLowerCase();
-    if (raw === "paid" || raw === "已发放" || raw === "已结算") return "已发放";
-    if (raw === "approved" || raw === "已审核") return "已审核";
-    return "待结算";
+    var raw = String((row && (row.wageStatus || row.salaryStatus)) || d.status || "pending_review").toLowerCase();
+    if (raw === "completed" || raw === "客服已确认收款") return "客服已确认收款";
+    if (raw === "paid" || raw === "paid_pending_receipt" || raw === "paying" || raw === "已发放") return "已发放";
+    if (raw === "approved" || raw === "approved_pending_pay" || raw === "pending_payment" || raw === "已确认工资" || raw === "已审核")
+      return "已确认工资";
+    return "待审核";
+  }
+  function wageCardHtml(row) {
+    var d = row.wageDetail || {};
+    var reception = d.receptionBonus != null ? d.receptionBonus : row.receptionBonus;
+    var attendance = d.attendanceBonus != null ? d.attendanceBonus : row.attendanceBonus;
+    var night = d.nightShiftAllowance != null ? d.nightShiftAllowance : row.nightShiftAllowance;
+    var overtime = d.overtimeAllowance != null ? d.overtimeAllowance : 0;
+    var other = d.otherAdjustment != null ? d.otherAdjustment : row.otherAdjustment;
+    var net = row.netSalaryRm != null ? row.netSalaryRm : row.estimatedSalary;
+    var pid = row.payrollId || "";
+    return (
+      '<article class="sa-card cs-wage-card" data-cs-wage-staff="' +
+      esc(row.id) +
+      '">' +
+      '<div class="sa-card-head"><strong class="sa-card-name">' +
+      esc(row.name || "-") +
+      '</strong><span class="sa-card-status">' +
+      esc(wageStatusLabel(row)) +
+      "</span></div>" +
+      '<div class="sa-card-meta">' +
+      "<div><span>底薪</span><strong>" +
+      esc(money(row.baseSalary)) +
+      "</strong></div>" +
+      "<div><span>全勤奖励</span><strong>" +
+      esc(money(attendance)) +
+      "</strong></div>" +
+      "<div><span>接待奖励</span><strong>" +
+      esc(money(reception)) +
+      "</strong></div>" +
+      "<div><span>订单提成</span><strong>" +
+      esc(money(row.orderCommission)) +
+      "</strong></div>" +
+      "<div><span>夜班补贴</span><strong>" +
+      esc(money(night)) +
+      "</strong></div>" +
+      "<div><span>加班补贴</span><strong>" +
+      esc(money(overtime)) +
+      "</strong></div>" +
+      "<div><span>扣款</span><strong>" +
+      esc(money(row.penaltyTotal)) +
+      "</strong></div>" +
+      "<div><span>其他调整</span><strong>" +
+      esc(money(other)) +
+      "</strong></div>" +
+      "<div><span>实发</span><strong>" +
+      esc(money(net)) +
+      "</strong></div>" +
+      (row.adjustReason ? "<div><span>调整原因</span><strong>" + esc(row.adjustReason) + "</strong></div>" : "") +
+      "</div>" +
+      '<div class="service-account-actions sa-card-actions cs-wage-actions">' +
+      '<button class="mini-btn" type="button" data-cs-wage-create="' +
+      esc(row.id) +
+      '">生成工资单</button>' +
+      '<button class="mini-btn" type="button" data-cs-wage-adjust="' +
+      esc(pid || row.id) +
+      '" data-staff="' +
+      esc(row.id) +
+      '"' +
+      (row.locked && pid ? "" : "") +
+      ">人工调整</button>" +
+      '<button class="mini-btn primary-lite" type="button" data-cs-wage-confirm="' +
+      esc(pid) +
+      '"' +
+      (pid ? "" : " disabled") +
+      ">确认工资</button>" +
+      '<button class="mini-btn" type="button" data-cs-wage-pay="' +
+      esc(pid) +
+      '"' +
+      (pid ? "" : " disabled") +
+      ">登记已付款</button>" +
+      "</div></article>"
+    );
   }
   function wagesBodyHtml() {
+    var month = state.wageMonth || currentMonth();
+    var list = state.wageLoaded ? state.wageRows : state.rows;
     return (
-      '<header class="service-account-head" style="margin:0 0 12px"><div><h3 style="margin:0">客服工资中心</h3><p style="margin:4px 0 0">与客服端工资中心同源（全局佣金配置 + 打卡/接待/订单）。</p></div><div style="display:flex;gap:8px"><button class="mini-btn primary-lite" type="button" data-cs-wage-export>导出 CSV</button><button class="mini-btn" type="button" data-service-account-refresh>刷新</button></div></header>' +
-      (state.loading ? '<div class="empty">Loading… 正在读取工资数据...</div>' : "") +
-      (!state.loading && state.error
+      '<header class="service-account-head" style="margin:0 0 12px"><div><h3 style="margin:0">客服工资中心</h3><p style="margin:4px 0 0">按月查询 · 卡片展示 · 状态：待审核→已确认工资→已发放→客服已确认收款。扣款/全勤等规则取佣金配置，禁止写死标准。</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input type="month" data-cs-wage-month value="' +
+      esc(month) +
+      '"><button class="mini-btn primary-lite" type="button" data-cs-wage-export>导出 CSV</button><button class="mini-btn" type="button" data-cs-wage-refresh>刷新</button></div></header>' +
+      (state.wageLoading || (state.loading && !state.wageLoaded) ? '<div class="empty">Loading… 正在读取工资数据...</div>' : "") +
+      (state.wageError
         ? '<div class="admin-sync-note error">' +
-          esc(state.error) +
-          ' <button class="mini-btn" type="button" data-service-account-refresh>重试</button></div>'
+          esc(state.wageError) +
+          ' <button class="mini-btn" type="button" data-cs-wage-refresh>重试</button></div>'
         : "") +
-      '<div class="table-wrap service-account-table-wrap"><table class="service-account-table"><thead><tr><th>客服</th><th>底薪</th><th>接待奖励</th><th>订单提成</th><th>夜班补贴</th><th>全勤奖励</th><th>扣款</th><th>其他调整</th><th>实发工资</th><th>状态</th><th>工资计算明细</th></tr></thead><tbody>' +
-      (state.loading
-        ? '<tr><td colspan="11"><div class="empty">Loading…</div></td></tr>'
-        : state.rows.length
-          ? state.rows
-              .map(function (row) {
-                var d = row.wageDetail || {};
-                var reception = d.receptionBonus != null ? d.receptionBonus : row.receptionBonus;
-                var attendance = d.attendanceBonus != null ? d.attendanceBonus : row.attendanceBonus;
-                var night = d.nightShiftAllowance != null ? d.nightShiftAllowance : row.nightShiftAllowance;
-                var other = d.otherAdjustment != null ? d.otherAdjustment : row.otherAdjustment;
-                var detail =
-                  d.formula ||
-                  "底薪" +
-                    money(row.baseSalary) +
-                    "+接待" +
-                    money(reception) +
-                    "+提成" +
-                    money(row.orderCommission) +
-                    "+夜班" +
-                    money(night) +
-                    "+全勤" +
-                    money(attendance) +
-                    "+其他" +
-                    money(other) +
-                    "-扣款" +
-                    money(row.penaltyTotal) +
-                    "=" +
-                    money(row.estimatedSalary);
-                return (
-                  "<tr><td>" +
-                  esc(row.name || "-") +
-                  "</td><td>" +
-                  esc(money(row.baseSalary)) +
-                  "</td><td>" +
-                  esc(money(reception)) +
-                  "</td><td>" +
-                  esc(money(row.orderCommission)) +
-                  "</td><td>" +
-                  esc(money(night)) +
-                  "</td><td>" +
-                  esc(money(attendance)) +
-                  "</td><td>" +
-                  esc(money(row.penaltyTotal)) +
-                  "</td><td>" +
-                  esc(money(other)) +
-                  "</td><td>" +
-                  esc(money(row.estimatedSalary)) +
-                  "</td><td>" +
-                  esc(wageStatusLabel(row)) +
-                  "</td><td style=\"max-width:280px;font-size:12px;word-break:break-all\">" +
-                  esc(detail) +
-                  "</td></tr>"
-                );
-              })
-              .join("")
-          : '<tr><td colspan="11"><div class="empty">暂无客服工资数据</div></td></tr>') +
-      "</tbody></table></div>"
+      '<div class="cs-wage-cards" aria-label="客服工资卡片">' +
+      (list && list.length
+        ? list.map(wageCardHtml).join("")
+        : '<div class="empty">该月暂无客服工资数据</div>') +
+      "</div>"
     );
   }
   function attendanceSummaryHtml() {
-    var month = state.attendanceMonth || currentMonth();
-    if (month !== currentMonth()) return "";
-    var items = (state.rows || []).filter(function (r) {
+    var items = (state.wageLoaded ? state.wageRows : state.rows || []).filter(function (r) {
+      return r && r.attendanceSummary;
+    });
+    if (!items.length) items = (state.rows || []).filter(function (r) {
       return r && r.attendanceSummary;
     });
     if (!items.length) return "";
-    return items
-      .map(function (r) {
-        var s = r.attendanceSummary;
-        var cfg = r.shiftConfig || {};
-        var schedule =
-          cfg.attendanceEnabled === false
-            ? "考勤关闭"
-            : (cfg.shiftStart || "09:00") +
-              "–" +
-              (cfg.shiftEnd || "18:00") +
-              (Array.isArray(cfg.workDays) && cfg.workDays.length
-                ? " · 周" +
-                  cfg.workDays
-                    .map(function (d) {
-                      return WEEKDAY_LABELS[d];
-                    })
-                    .join("")
-                : "");
-        return (
-          '<div class="admin-sync-note" data-cs-attendance-summary="' +
-          esc(r.id) +
-          '" style="margin:0 0 6px">' +
-          esc(r.name || "-") +
-          "（" +
-          esc(schedule) +
-          "）本月：正常 " +
-          esc(s.normal || 0) +
-          " · 迟到 " +
-          esc(s.late || 0) +
-          " · 早退 " +
-          esc(s.early || 0) +
-          " · 缺卡 " +
-          esc(s.missing || 0) +
-          (s.missingDates && s.missingDates.length ? "（" + esc(s.missingDates.slice(-5).join("、")) + "）" : "") +
-          "</div>"
-        );
-      })
-      .join("");
+    return (
+      '<div class="cs-att-summary-grid">' +
+      items
+        .map(function (r) {
+          var s = r.attendanceSummary || {};
+          var cfg = r.shiftConfig || {};
+          var schedule =
+            cfg.attendanceEnabled === false
+              ? "考勤关闭"
+              : (cfg.shiftStart || "09:00") +
+                "–" +
+                (cfg.shiftEnd || "18:00") +
+                (Array.isArray(cfg.workDays) && cfg.workDays.length
+                  ? " · 周" +
+                    cfg.workDays
+                      .map(function (d) {
+                        return WEEKDAY_LABELS[d];
+                      })
+                      .join("")
+                  : " · 默认周一至五");
+          return (
+            '<div class="sa-card cs-att-summary-card" data-cs-attendance-summary="' +
+            esc(r.id) +
+            '">' +
+            "<strong>" +
+            esc(r.name || "-") +
+            "</strong>" +
+            '<div class="muted">' +
+            esc(schedule) +
+            "</div>" +
+            '<div class="cs-att-metrics">' +
+            "<span>应出勤 " +
+            esc(s.expected != null ? s.expected : "-") +
+            "</span><span>实际 " +
+            esc(s.actual != null ? s.actual : s.normal || 0) +
+            "</span><span>缺勤 " +
+            esc(s.absent != null ? s.absent : s.missing || 0) +
+            "</span><span>迟到 " +
+            esc(s.late || 0) +
+            "</span><span>早退 " +
+            esc(s.early || 0) +
+            "</span><span>休息日 " +
+            esc(s.restDayCount || 0) +
+            "</span>" +
+            (s.unverified ? '<span class="warn">待核实</span>' : "") +
+            "</div>" +
+            '<div class="service-account-actions sa-card-actions" style="margin-top:8px">' +
+            '<button class="mini-btn" type="button" data-cs-att-makeup="' +
+            esc(r.id) +
+            '">补卡</button>' +
+            '<button class="mini-btn" type="button" data-cs-att-leave="' +
+            esc(r.id) +
+            '">登记请假</button>' +
+            '<button class="mini-btn" type="button" data-cs-att-exception="' +
+            esc(r.id) +
+            '">异常确认</button>' +
+            "</div></div>"
+          );
+        })
+        .join("") +
+      "</div>"
+    );
   }
   function attendanceBodyHtml() {
     var history = state.attendanceHistory.length
@@ -582,7 +645,7 @@
         ? []
         : buildLocalAttendanceHistory();
     return (
-      '<header class="service-account-head" style="margin:0 0 12px"><div><h3 style="margin:0">打卡查询</h3><p style="margin:4px 0 0">按班次写入 cs_attendance_sessions（同一天可多段）；含类型、工时、迟到早退。</p></div><div style="display:flex;gap:8px;align-items:center"><input type="month" data-cs-attendance-month value="' +
+      '<header class="service-account-head" style="margin:0 0 12px"><div><h3 style="margin:0">打卡查询</h3><p style="margin:4px 0 0">按客服实际排班统计；未来日期与未结束班次不提前判缺勤；缺历史数据标待核实。</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input type="month" data-cs-attendance-month value="' +
       esc(state.attendanceMonth || currentMonth()) +
       '"><button class="mini-btn primary-lite" type="button" data-cs-attendance-export>导出 CSV</button><button class="mini-btn" type="button" data-cs-attendance-refresh>刷新</button></div></header>' +
       (state.attendanceLoading ? '<div class="empty">Loading… 加载打卡历史...</div>' : "") +
@@ -592,7 +655,7 @@
           ' <button class="mini-btn" type="button" data-cs-attendance-refresh>重试</button></div>'
         : "") +
       attendanceSummaryHtml() +
-      '<div class="table-wrap service-account-table-wrap"><table class="service-account-table"><thead><tr><th>客服</th><th>日期</th><th>班次类型</th><th>上班时间</th><th>下班时间</th><th>工时</th><th>迟到</th><th>早退</th><th>状态</th></tr></thead><tbody>' +
+      '<div class="table-wrap service-account-table-wrap cs-att-table-wrap sa-desktop-only"><table class="service-account-table"><thead><tr><th>客服</th><th>日期</th><th>班次类型</th><th>上班时间</th><th>下班时间</th><th>工时</th><th>迟到</th><th>早退</th><th>状态</th></tr></thead><tbody>' +
       (state.attendanceLoading
         ? '<tr><td colspan="9"><div class="empty">Loading…</div></td></tr>'
         : history.length
@@ -622,7 +685,35 @@
               })
               .join("")
           : '<tr><td colspan="9"><div class="empty">本月暂无打卡历史</div></td></tr>') +
-      "</tbody></table></div>"
+      "</tbody></table></div>" +
+      '<div class="cs-att-mobile-cards sa-mobile-only">' +
+      (history.length
+        ? history
+            .map(function (h) {
+              return (
+                '<article class="sa-card"><strong>' +
+                esc(h.serviceName || h.name || "-") +
+                "</strong><div class=\"sa-card-meta\">" +
+                "<div><span>日期</span><strong>" +
+                esc(h.date || "-") +
+                "</strong></div>" +
+                "<div><span>班次</span><strong>" +
+                esc(h.sessionTypeLabel || "正常班") +
+                "</strong></div>" +
+                "<div><span>上班</span><strong>" +
+                esc(h.clockInText || "-") +
+                "</strong></div>" +
+                "<div><span>下班</span><strong>" +
+                esc(h.clockOutText || "-") +
+                "</strong></div>" +
+                "<div><span>状态</span><strong>" +
+                esc(h.attendanceStatus || "-") +
+                "</strong></div></div></article>"
+              );
+            })
+            .join("")
+        : '<div class="empty">本月暂无打卡历史</div>') +
+      "</div>"
     );
   }
   function render() {
@@ -1103,23 +1194,66 @@
         render();
       });
   }
+  function loadWages(force) {
+    if (state.wageLoading && !force) return;
+    state.wageLoading = true;
+    state.wageError = "";
+    if (!state.wageMonth) state.wageMonth = currentMonth();
+    render();
+    api("payrolls_by_month", null, "GET")
+      .then(function (res) {
+        state.wageRows = dedupeServiceRows(res.accounts || []);
+        state.wageError = "";
+        state.wageLoaded = true;
+      })
+      .catch(function (err) {
+        state.wageRows = [];
+        state.wageError = err.message || "工资加载失败";
+        state.wageLoaded = true;
+      })
+      .finally(function () {
+        state.wageLoading = false;
+        render();
+      });
+  }
+  function financeApi(action, payload) {
+    return fetch("/api/admin/finance", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: "Bearer " + adminToken(),
+        "x-mcj-access-token": adminToken(),
+      },
+      body: JSON.stringify(Object.assign({ action: action }, payload || {})),
+    }).then(function (r) {
+      return r.json().then(function (j) {
+        if (!r.ok || j.ok === false) throw new Error((j && j.message) || "财务接口失败");
+        return j;
+      });
+    });
+  }
   function exportWageCsv() {
-    var headers = ["客服", "底薪", "接待奖励", "订单提成", "夜班补贴", "全勤奖励", "扣款", "其他调整", "实发工资", "状态", "明细"];
+    var headers = ["月份", "客服", "底薪", "接待奖励", "订单提成", "夜班补贴", "加班补贴", "全勤奖励", "扣款", "其他调整", "实发工资", "状态", "调整原因", "明细"];
     var lines = [headers.join(",")];
-    (state.rows || []).forEach(function (row) {
+    var month = state.wageMonth || currentMonth();
+    (state.wageRows.length ? state.wageRows : state.rows || []).forEach(function (row) {
       var d = row.wageDetail || {};
       lines.push(
         [
+          month,
           row.name || "-",
           money(row.baseSalary),
           money(d.receptionBonus != null ? d.receptionBonus : row.receptionBonus),
           money(row.orderCommission),
           money(d.nightShiftAllowance != null ? d.nightShiftAllowance : row.nightShiftAllowance),
+          money(d.overtimeAllowance || 0),
           money(d.attendanceBonus != null ? d.attendanceBonus : row.attendanceBonus),
           money(row.penaltyTotal),
           money(d.otherAdjustment != null ? d.otherAdjustment : row.otherAdjustment),
-          money(row.estimatedSalary),
+          money(row.netSalaryRm != null ? row.netSalaryRm : row.estimatedSalary),
           wageStatusLabel(row),
+          row.adjustReason || "",
           d.formula || "",
         ]
           .map(function (v) {
@@ -1131,7 +1265,7 @@
     var blob = new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "客服工资中心-" + currentMonth() + ".csv";
+    a.download = "客服工资中心-" + month + ".csv";
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -1216,12 +1350,150 @@
       exportWageCsv();
       return;
     }
+    if (e.target.closest("[data-cs-wage-refresh]")) {
+      loadWages(true);
+      return;
+    }
     if (e.target.closest("[data-cs-attendance-export]")) {
       exportAttendanceCsv();
       return;
     }
     if (e.target.closest("[data-cs-attendance-refresh]")) {
       loadAttendanceHistory(true);
+      return;
+    }
+    var wageCreate = e.target.closest("[data-cs-wage-create]");
+    if (wageCreate) {
+      var staffId = wageCreate.dataset.csWageCreate;
+      var month = state.wageMonth || currentMonth();
+      financeApi("create_payroll", {
+        staffId: staffId,
+        fromAttendance: true,
+        periodStart: month + "-01",
+        periodEnd: month + "-28",
+      })
+        .then(function (res) {
+          toast(res.message || "工资单已生成", false);
+          loadWages(true);
+        })
+        .catch(function (err) {
+          toast(err.message || "生成失败", true);
+        });
+      return;
+    }
+    var wageConfirm = e.target.closest("[data-cs-wage-confirm]");
+    if (wageConfirm && wageConfirm.dataset.csWageConfirm) {
+      financeApi("approve_payroll", { id: wageConfirm.dataset.csWageConfirm })
+        .then(function (res) {
+          toast(res.message || "已确认工资", false);
+          loadWages(true);
+        })
+        .catch(function (err) {
+          toast(err.message || "确认失败", true);
+        });
+      return;
+    }
+    var wagePay = e.target.closest("[data-cs-wage-pay]");
+    if (wagePay && wagePay.dataset.csWagePay) {
+      financeApi("register_payroll_payment", { id: wagePay.dataset.csWagePay, reason: "管理员登记线下付款" })
+        .then(function (res) {
+          toast(res.message || "已登记付款", false);
+          loadWages(true);
+        })
+        .catch(function (err) {
+          toast(err.message || "登记失败", true);
+        });
+      return;
+    }
+    var wageAdjust = e.target.closest("[data-cs-wage-adjust]");
+    if (wageAdjust) {
+      var reason = window.prompt("人工调整原因（必填）");
+      if (!reason || !String(reason).trim()) {
+        toast("必须填写调整原因", true);
+        return;
+      }
+      var netStr = window.prompt("实发金额（RM，留空则仅记录原因）", "");
+      var payload = { id: wageAdjust.dataset.csWageAdjust, reason: String(reason).trim() };
+      if (netStr != null && String(netStr).trim() !== "") payload.netSalaryRm = Number(netStr);
+      if (!payload.id) {
+        toast("请先生成工资单再调整", true);
+        return;
+      }
+      financeApi("adjust_payroll", payload)
+        .then(function (res) {
+          toast(res.message || "已调整", false);
+          loadWages(true);
+        })
+        .catch(function (err) {
+          toast(err.message || "调整失败", true);
+        });
+      return;
+    }
+    var attMakeup = e.target.closest("[data-cs-att-makeup]");
+    if (attMakeup) {
+      var mDate = window.prompt("补卡日期 YYYY-MM-DD", (state.attendanceMonth || currentMonth()) + "-01");
+      if (!mDate) return;
+      var mReason = window.prompt("补卡原因（必填）");
+      if (!mReason || !String(mReason).trim()) {
+        toast("补卡必须填写原因", true);
+        return;
+      }
+      api("makeup_punch", {
+        serviceId: attMakeup.dataset.csAttMakeup,
+        workDate: mDate,
+        clockInAt: mDate + "T01:00:00.000Z",
+        clockOutAt: mDate + "T10:00:00.000Z",
+        reason: String(mReason).trim(),
+      })
+        .then(function (res) {
+          toast(res.message || "补卡成功", false);
+          loadAttendanceHistory(true);
+        })
+        .catch(function (err) {
+          toast(err.message || "补卡失败", true);
+        });
+      return;
+    }
+    var attLeave = e.target.closest("[data-cs-att-leave]");
+    if (attLeave) {
+      var lDate = window.prompt("请假日期 YYYY-MM-DD", (state.attendanceMonth || currentMonth()) + "-01");
+      if (!lDate) return;
+      var lReason = window.prompt("请假原因", "事假");
+      api("create_leave", {
+        serviceId: attLeave.dataset.csAttLeave,
+        leaveDate: lDate,
+        reason: lReason || "请假",
+        leaveType: "personal",
+      })
+        .then(function (res) {
+          toast(res.message || "请假已登记", false);
+          loadAttendanceHistory(true);
+        })
+        .catch(function (err) {
+          toast(err.message || "请假登记失败", true);
+        });
+      return;
+    }
+    var attEx = e.target.closest("[data-cs-att-exception]");
+    if (attEx) {
+      var eDate = window.prompt("异常日期 YYYY-MM-DD", (state.attendanceMonth || currentMonth()) + "-01");
+      if (!eDate) return;
+      var eReason = window.prompt("异常确认说明（必填）");
+      if (!eReason || !String(eReason).trim()) {
+        toast("必须填写原因", true);
+        return;
+      }
+      api("confirm_attendance_exception", {
+        serviceId: attEx.dataset.csAttException,
+        workDate: eDate,
+        reason: String(eReason).trim(),
+      })
+        .then(function (res) {
+          toast(res.message || "已确认", false);
+        })
+        .catch(function (err) {
+          toast(err.message || "确认失败", true);
+        });
       return;
     }
     if (e.target.closest("[data-service-account-new]")) {
@@ -1267,6 +1539,10 @@
       state.attendanceMonth = String(e.target.value || "").trim();
       loadAttendanceHistory(true);
     }
+    if (e.target.matches("[data-cs-wage-month]")) {
+      state.wageMonth = String(e.target.value || "").trim();
+      loadWages(true);
+    }
   });
   document.addEventListener("submit", function (e) {
     if (e.target.matches("[data-service-account-form]")) {
@@ -1285,6 +1561,7 @@
   });
   function boot() {
     if (!state.attendanceMonth) state.attendanceMonth = currentMonth();
+    if (!state.wageMonth) state.wageMonth = currentMonth();
     // Deep-link once from legacy hashes (#service-commission etc.), then normalize.
     var fromHash = panelFromHash();
     state.openPanel = fromHash || "";

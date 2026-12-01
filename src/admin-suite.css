@@ -2293,6 +2293,79 @@ body[data-admin-section="service-accounts"] .cs-acc-body{
   min-width:0;
   max-width:100%;
   overflow:visible;
+  border:0;
+  box-shadow:none;
+}
+/* Accordion: single border on item — avoid toggle+panel double frame */
+.service-account-admin .cs-acc-item{
+  border:1px solid rgba(255,255,255,.12);
+  border-radius:12px;
+  min-width:0;
+  max-width:100%;
+  overflow:hidden;
+  background:rgba(255,255,255,.02);
+}
+.service-account-admin .cs-acc-toggle{
+  width:100%;
+  justify-content:space-between;
+  display:flex;
+  border:0 !important;
+  border-radius:0 !important;
+  box-shadow:none !important;
+  background:transparent !important;
+  padding:12px 14px;
+  min-height:44px;
+}
+.service-account-admin .cs-acc-toggle.primary-lite{
+  background:rgba(255,142,199,.08) !important;
+}
+.cs-wage-cards,
+.cs-att-summary-grid,
+.cs-att-mobile-cards{
+  display:grid;
+  gap:10px;
+  min-width:0;
+  max-width:100%;
+}
+.cs-wage-card .sa-card-meta,
+.cs-att-summary-card .cs-att-metrics{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:6px 10px;
+}
+.cs-att-summary-card .cs-att-metrics span{
+  color:#f4eaf0;
+  font-size:12px;
+}
+.cs-att-summary-card .cs-att-metrics .warn{color:#ffd36f}
+.cs-att-summary-card .muted{color:#9f949c;font-size:12px;margin:4px 0 8px}
+@media(max-width:900px){
+  body[data-admin-section="service-accounts"] #section-service-accounts > .panel{
+    padding-top:max(12px, env(safe-area-inset-top, 0px));
+  }
+  .cs-wage-cards .sa-card-actions .mini-btn,
+  .cs-att-summary-card .sa-card-actions .mini-btn,
+  .sa-card-actions .mini-btn{
+    flex:1 1 calc(50% - 6px);
+    min-height:32px;
+    height:32px;
+    padding:0 8px;
+    font-size:12px;
+  }
+  .cs-att-table-wrap.sa-desktop-only{display:none!important}
+  .cs-att-mobile-cards.sa-mobile-only{display:grid!important}
+  /* Prevent wage/attendance tables from overflowing the accordion */
+  body[data-admin-section="service-accounts"] .service-account-table-wrap:not(.sa-desktop-only){
+    max-height:none;
+    min-height:0;
+    overflow-x:auto;
+  }
+  body[data-admin-section="service-accounts"] .cs-wage-cards,
+  body[data-admin-section="service-accounts"] .cs-att-summary-grid{
+    width:100%;
+    max-width:100%;
+    overflow:visible;
+  }
 }
 @media(max-width:1100px){
   .cs-reward-toolbar select,

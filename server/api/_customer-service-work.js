@@ -134,30 +134,93 @@ export function normalizeWorkDays(v) {
 function weekdayOf(workDate) {
   return new Date(`${workDate}T12:00:00+08:00`).getUTCDay();
 }
+/** Default Mon–Fri when staff has no explicit workDays (never use fixed 22-day math). */
+export function effectiveWorkDays(config = {}) {
+  return normalizeWorkDays(config.workDays) || [1, 2, 3, 4, 5];
+}
 /** Late / early-leave only count on scheduled days with attendance enabled. */
 export function isAttendanceDay(config = {}, workDate = todayKey()) {
   if (config.attendanceEnabled === false) return false;
-  const days = normalizeWorkDays(config.workDays);
-  return !days || days.includes(weekdayOf(workDate));
+  const days = effectiveWorkDays(config);
+  return days.includes(weekdayOf(workDate));
 }
 /**
- * Missing (未打卡) days for a month. With workDays configured: scheduled days strictly before
- * today that have no clock-in. Without: legacy standardDays − attended days.
+ * Missing (未打卡/缺勤) days for a month.
+ * Only ended scheduled days strictly before `today` count — never future dates,
+ * never unfinished today’s shift, never fixed “22 − attended”.
+ * `leaveDates` (approved) are excluded from absence.
+ * When `hasHistorySource === false` for a closed month, mark unverified instead of absent.
  */
-export function monthAbsence(config = {}, attendedDates = [], month = monthKey(), today = todayKey()) {
-  if (config.attendanceEnabled === false) return { count: 0, dates: [] };
-  const days = normalizeWorkDays(config.workDays);
+export function monthAbsence(
+  config = {},
+  attendedDates = [],
+  month = monthKey(),
+  today = todayKey(),
+  opts = {}
+) {
+  const leaveSet = new Set((opts.leaveDates || []).map((d) => String(d).slice(0, 10)));
   const attended = new Set((attendedDates || []).map((d) => String(d).slice(0, 10)));
-  if (!days) return { count: Math.max(0, num(config.standardDays || 22) - attended.size), dates: [] };
+  if (config.attendanceEnabled === false) {
+    return { count: 0, dates: [], expectedDays: 0, restDays: [], unverified: false, usedDefaultSchedule: false };
+  }
+  const explicit = normalizeWorkDays(config.workDays);
+  const days = explicit || [1, 2, 3, 4, 5];
+  const usedDefaultSchedule = !explicit;
   const dates = [];
-  const [y, m] = month.split("-").map(Number);
+  const restDays = [];
+  let expectedDays = 0;
+  const [y, m] = String(month).split("-").map(Number);
+  if (!y || !m) return { count: 0, dates: [], expectedDays: 0, restDays: [], unverified: false, usedDefaultSchedule };
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
   for (let d = 1; d <= last; d += 1) {
     const key = `${month}-${String(d).padStart(2, "0")}`;
-    if (key >= today) break;
-    if (days.includes(weekdayOf(key)) && !attended.has(key)) dates.push(key);
+    const wd = weekdayOf(key);
+    if (!days.includes(wd)) {
+      if (key < today) restDays.push(key);
+      continue;
+    }
+    if (key >= today) continue; // future / today not finished → do not judge absent
+    if (leaveSet.has(key)) continue;
+    expectedDays += 1;
+    if (!attended.has(key)) dates.push(key);
   }
-  return { count: dates.length, dates };
+  const hasHistorySource = opts.hasHistorySource;
+  const monthClosed = String(month) < String(today).slice(0, 7);
+  const unverified =
+    hasHistorySource === false && monthClosed && attended.size === 0 && dates.length > 0;
+  return {
+    count: unverified ? 0 : dates.length,
+    dates: unverified ? [] : dates,
+    candidateAbsentDates: dates,
+    expectedDays,
+    restDays,
+    unverified: !!unverified,
+    usedDefaultSchedule,
+  };
+}
+/** Missing clock-out after shift ended (缺卡). Open sessions still in progress today are ignored. */
+export function monthMissingPunch(config = {}, sessions = [], month = monthKey(), today = todayKey()) {
+  const missing = [];
+  const byDate = {};
+  (sessions || []).forEach((s) => {
+    const d = String(s.work_date || s.workDate || "").slice(0, 10);
+    if (!d.startsWith(month)) return;
+    if (!byDate[d]) byDate[d] = [];
+    byDate[d].push(s);
+  });
+  Object.keys(byDate)
+    .sort()
+    .forEach((d) => {
+      if (d >= today) return;
+      if (!isAttendanceDay(config, d)) return;
+      const list = byDate[d];
+      const hasClosed = list.some((s) => s.clock_out_at || s.clockOutAt || s.status === "closed" || s.status === "adjusted");
+      const openPast = list.filter((s) => (s.status === "open" || (!s.clock_out_at && !s.clockOutAt)) && (s.clock_in_at || s.clockInAt));
+      if (!hasClosed && openPast.length) {
+        missing.push({ date: d, reason: "shift_ended_no_clock_out", sessionId: openPast[0].id || "" });
+      }
+    });
+  return missing;
 }
 /** Shift rules for clock in/out always come from the DB (never from the client). */
 export async function loadClockConfig(serviceId) {
@@ -1158,13 +1221,18 @@ export async function listAttendanceHistory(opts = {}) {
 }
 /** Build payroll draft numbers from live attendance + reception stats. */
 export async function payrollDraftFromAttendance(serviceId, periodStart, periodEnd) {
-  const work = await loadServiceWorkData(serviceId);
+  const month =
+    String(periodStart || "").slice(0, 7) ||
+    String(periodEnd || "").slice(0, 7) ||
+    monthKey();
+  const work = await loadServiceWorkData(serviceId, { month });
   const salary = work?.salary?.current || {};
   const att = work?.attendance || {};
+  const endDefault = month === monthKey() ? todayKey() : `${month}-31`;
   return {
     staffId: serviceId,
-    periodStart: periodStart || `${monthKey()}-01`,
-    periodEnd: periodEnd || todayKey(),
+    periodStart: periodStart || `${month}-01`,
+    periodEnd: periodEnd || endDefault,
     workDays: num(att.actualDays || 0),
     fullAttendance: !!att.fullAttendance,
     receptionCount: num(work?.summary?.monthReceptions || 0),
@@ -1173,13 +1241,198 @@ export async function payrollDraftFromAttendance(serviceId, periodStart, periodE
     bonusRm: round(num(salary.bonusRewards || 0) || num(salary.attendanceBonus || 0) + num(salary.receptionBonus || 0) + num(salary.orderCommission || 0) + num(salary.nightShiftAllowance || 0)),
     deductionRm: round(num(salary.penaltyTotal || 0) || num(salary.lateDeduction || 0) + num(salary.absenceDeduction || 0) + num(salary.earlyLeaveDeduction || 0)),
     netSalaryRm: num(salary.totalSalary || 0),
-    note: `自动读取 ${monthKey()} 打卡与接待统计`,
+    note: `自动读取 ${month} 打卡与接待统计`,
     attendance: att,
     salary,
+    configSnapshot: snapshotSalaryConfig(work?.config || {}),
   };
 }
-export async function loadServiceWorkData(serviceId) {
-  const [staffConfig, globalConfig, profiles, orders, conversations, receptions, reports, monthSessions, settlements] = await Promise.all([
+export function snapshotSalaryConfig(config = {}) {
+  return {
+    baseSalary: num(config.baseSalary),
+    attendanceBonus: num(config.attendanceBonus),
+    receptionBonus: num(config.receptionBonus),
+    orderCommission: num(config.orderCommission),
+    commissionPercent: num(config.commissionPercent),
+    nightShiftAllowance: num(config.nightShiftAllowance),
+    overtimeAllowance: num(config.overtimeAllowance),
+    lateDeduction: num(config.lateDeduction),
+    absenceDeduction: num(config.absenceDeduction),
+    earlyLeaveDeduction: num(config.earlyLeaveDeduction),
+    otherAdjustment: num(config.otherAdjustment),
+    standardDays: num(config.standardDays || 22),
+    graceMinutes: num(config.graceMinutes || 10),
+    workDays: effectiveWorkDays(config),
+    attendanceEnabled: config.attendanceEnabled !== false,
+    shiftStart: config.shiftStart || "09:00",
+    shiftEnd: config.shiftEnd || "18:00",
+    snappedAt: nowIso(),
+  };
+}
+export async function listApprovedLeaveDates(serviceId, month = monthKey()) {
+  const rows = await maybeRows(
+    "cs_attendance_leaves",
+    `?service_id=eq.${encodeURIComponent(serviceId)}&leave_date=gte.${month}-01&leave_date=lte.${month}-31&status=eq.approved&limit=200`
+  );
+  return (rows || []).map((r) => String(r.leave_date).slice(0, 10));
+}
+export async function writeAttendanceAdminLog(entry = {}) {
+  try {
+    await supabaseJson(restUrl("cs_attendance_admin_logs"), {
+      method: "POST",
+      headers: serviceHeaders(),
+      body: JSON.stringify({
+        service_id: entry.serviceId || null,
+        action: String(entry.action || "unknown"),
+        target_type: String(entry.targetType || ""),
+        target_id: String(entry.targetId || ""),
+        work_date: entry.workDate || null,
+        before_json: entry.before || {},
+        after_json: entry.after || {},
+        reason: String(entry.reason || ""),
+        operator_id: entry.operatorId || null,
+        operator_name: String(entry.operatorName || ""),
+        created_at: nowIso(),
+      }),
+    });
+  } catch (err) {
+    console.warn("[cs-attendance] admin log write failed", err?.message || err);
+  }
+}
+/** Admin: create / adjust a punch session (补卡 / 修正). Never fabricates bulk history. */
+export async function adminUpsertAttendanceSession(opts = {}) {
+  const serviceId = String(opts.serviceId || "").trim();
+  const workDate = String(opts.workDate || opts.date || "").slice(0, 10);
+  if (!serviceId || !/^\d{4}-\d{2}-\d{2}$/.test(workDate)) {
+    throw Object.assign(new Error("请指定客服与日期。"), { status: 400 });
+  }
+  const reason = String(opts.reason || "").trim();
+  if (!reason) throw Object.assign(new Error("补卡/修正必须填写原因。"), { status: 400 });
+  const clockInAt = opts.clockInAt ? new Date(opts.clockInAt).toISOString() : `${workDate}T01:00:00.000Z`;
+  const clockOutAt = opts.clockOutAt ? new Date(opts.clockOutAt).toISOString() : null;
+  const sessionType = ["normal", "overtime", "temp", "night"].includes(String(opts.sessionType || ""))
+    ? String(opts.sessionType)
+    : "normal";
+  const config = await loadClockConfig(serviceId);
+  let before = null;
+  let saved = null;
+  if (opts.sessionId) {
+    const existing = await maybeRows("cs_attendance_sessions", `?id=eq.${encodeURIComponent(opts.sessionId)}&limit=1`);
+    before = existing[0] || null;
+    if (!before) throw Object.assign(new Error("打卡记录不存在。"), { status: 404 });
+    const patch = {
+      clock_in_at: clockInAt,
+      clock_out_at: clockOutAt,
+      session_type: sessionType,
+      status: clockOutAt ? "adjusted" : "open",
+      duration_minutes: clockOutAt ? durationMinutes(clockInAt, clockOutAt) : null,
+      note: String(opts.note || before.note || "管理员修正"),
+      admin_note: `admin_adjust:${reason}`,
+      updated_at: nowIso(),
+    };
+    const rows = await supabaseJson(restUrl("cs_attendance_sessions", `?id=eq.${encodeURIComponent(opts.sessionId)}`), {
+      method: "PATCH",
+      headers: serviceHeaders(),
+      body: JSON.stringify(patch),
+    });
+    saved = rows?.[0] || { ...before, ...patch };
+  } else {
+    const payload = {
+      service_id: serviceId,
+      work_date: workDate,
+      clock_in_at: clockInAt,
+      clock_out_at: clockOutAt,
+      session_type: sessionType,
+      status: clockOutAt ? "adjusted" : "open",
+      duration_minutes: clockOutAt ? durationMinutes(clockInAt, clockOutAt) : null,
+      late_minutes: 0,
+      early_leave_minutes: 0,
+      note: String(opts.note || "管理员补卡"),
+      admin_note: `admin_makeup:${reason}`,
+      created_at: nowIso(),
+      updated_at: nowIso(),
+    };
+    const rows = await supabaseJson(restUrl("cs_attendance_sessions"), {
+      method: "POST",
+      headers: serviceHeaders(),
+      body: JSON.stringify(payload),
+    });
+    saved = rows?.[0] || payload;
+  }
+  await writeAttendanceAdminLog({
+    serviceId,
+    action: opts.sessionId ? "adjust_punch" : "makeup_punch",
+    targetType: "cs_attendance_sessions",
+    targetId: saved?.id || opts.sessionId || "",
+    workDate,
+    before,
+    after: saved,
+    reason,
+    operatorId: opts.operatorId,
+    operatorName: opts.operatorName,
+  });
+  return { session: saved, view: viewSession(saved, config) };
+}
+export async function adminDecideLeave(opts = {}) {
+  const id = String(opts.id || opts.leaveId || "").trim();
+  const status = String(opts.status || "").trim();
+  if (!id || !["approved", "rejected", "cancelled"].includes(status)) {
+    throw Object.assign(new Error("请假审批参数无效。"), { status: 400 });
+  }
+  const rows = await maybeRows("cs_attendance_leaves", `?id=eq.${encodeURIComponent(id)}&limit=1`);
+  const before = rows[0];
+  if (!before) throw Object.assign(new Error("请假单不存在。"), { status: 404 });
+  const patch = {
+    status,
+    admin_note: String(opts.adminNote || opts.reason || before.admin_note || ""),
+    decided_by: opts.operatorId || null,
+    decided_at: nowIso(),
+    updated_at: nowIso(),
+  };
+  const updated = await supabaseJson(restUrl("cs_attendance_leaves", `?id=eq.${encodeURIComponent(id)}`), {
+    method: "PATCH",
+    headers: serviceHeaders(),
+    body: JSON.stringify(patch),
+  });
+  const after = updated?.[0] || { ...before, ...patch };
+  await writeAttendanceAdminLog({
+    serviceId: before.service_id,
+    action: `leave_${status}`,
+    targetType: "cs_attendance_leaves",
+    targetId: id,
+    workDate: before.leave_date,
+    before,
+    after,
+    reason: patch.admin_note,
+    operatorId: opts.operatorId,
+    operatorName: opts.operatorName,
+  });
+  return after;
+}
+export async function adminConfirmAttendanceException(opts = {}) {
+  const serviceId = String(opts.serviceId || "").trim();
+  const workDate = String(opts.workDate || opts.date || "").slice(0, 10);
+  const reason = String(opts.reason || "").trim();
+  if (!serviceId || !workDate || !reason) {
+    throw Object.assign(new Error("异常确认须指定客服、日期与原因。"), { status: 400 });
+  }
+  await writeAttendanceAdminLog({
+    serviceId,
+    action: "confirm_exception",
+    targetType: "attendance_day",
+    targetId: `${serviceId}:${workDate}`,
+    workDate,
+    before: { status: opts.beforeStatus || "异常" },
+    after: { status: "已确认", note: reason },
+    reason,
+    operatorId: opts.operatorId,
+    operatorName: opts.operatorName,
+  });
+  return { ok: true };
+}
+export async function loadServiceWorkData(serviceId, opts = {}) {
+  const month = String(opts.month || monthKey()).slice(0, 7) || monthKey();
+  const [staffConfig, globalConfig, profiles, orders, conversations, receptions, reports, monthSessions, settlements, leaveDates] = await Promise.all([
     getServiceConfig(serviceId),
     getGlobalCommissionConfig(),
     maybeRows("profiles", `?id=eq.${encodeURIComponent(serviceId)}&limit=1`),
@@ -1187,7 +1440,7 @@ export async function loadServiceWorkData(serviceId) {
     maybeRows("conversations", "?order=updated_at.desc&limit=1000"),
     maybeRows("service_receptions", `?customer_service_id=eq.${encodeURIComponent(serviceId)}&order=started_at.desc&limit=1000`),
     maybeRows("customer_service_reports", `?customer_service_id=eq.${encodeURIComponent(serviceId)}&order=report_date.desc&limit=1000`),
-    listSessionsForService(serviceId, { month: monthKey() }).catch(() => []),
+    listSessionsForService(serviceId, { month }).catch(() => []),
     (async () => {
       try {
         const settleApi = await import("./_cs-commission-settle.js");
@@ -1196,10 +1449,10 @@ export async function loadServiceWorkData(serviceId) {
         return [];
       }
     })(),
+    listApprovedLeaveDates(serviceId, month).catch(() => []),
   ]);
   const config = mergeServiceConfig(globalConfig, staffConfig);
   const profile = profiles[0] || null;
-  const month = monthKey();
   const today = todayKey();
   const attendanceRows = reports.filter((row) => row.report_date !== CONFIG_DATE);
   const sessions = Array.isArray(monthSessions) ? monthSessions : [];
@@ -1236,14 +1489,22 @@ export async function loadServiceWorkData(serviceId) {
   const attendedDates = daysWithWork.size
     ? [...daysWithWork]
     : monthAttendance.filter((row) => !!row.shift_start).map((row) => String(row.report_date));
-  const absence = monthAbsence(config, attendedDates, month, today);
+  const hasHistorySource = sessions.length > 0 || monthAttendance.some((row) => !!row.shift_start);
+  const absence = monthAbsence(config, attendedDates, month, today, {
+    leaveDates,
+    hasHistorySource,
+  });
   const absenceCount = absence.count;
+  const missingPunches = monthMissingPunch(config, sessions, month, today);
+  const expectedDays = num(absence.expectedDays);
   const allPerfect =
-    (normalizeWorkDays(config.workDays) ? true : actualDays >= num(config.standardDays || 22)) &&
-    actualDays > 0 &&
+    expectedDays > 0 &&
+    actualDays >= expectedDays &&
     !lateCount &&
     !earlyLeaveCount &&
-    !absenceCount;
+    !absenceCount &&
+    !absence.unverified &&
+    !missingPunches.length;
   const monthOrders = myOrders.filter((row) => String(row.created_at || "").slice(0, 7) === month);
   const completedOrders = myOrders.filter((row) => row.status === "completed");
   const monthCompletedOrders = monthOrders.filter((row) => row.status === "completed");
@@ -1362,11 +1623,22 @@ export async function loadServiceWorkData(serviceId) {
       withdrawableSalary: estimatedSalary,
     },
     attendance: {
+      month,
       standardDays: num(config.standardDays || 22),
+      expectedDays,
       actualDays,
       lateCount,
       earlyLeaveCount,
       absenceCount,
+      missingPunchCount: missingPunches.length,
+      missingPunchDates: missingPunches.map((m) => m.date),
+      leaveDays: (leaveDates || []).length,
+      leaveDates: leaveDates || [],
+      restDays: absence.restDays || [],
+      restDayCount: (absence.restDays || []).length,
+      unverified: !!absence.unverified,
+      unverifiedHint: absence.unverified ? "缺少历史打卡数据，待核实（未直接认定缺勤）" : "",
+      usedDefaultSchedule: !!absence.usedDefaultSchedule,
       fullAttendance: allPerfect,
       fullAttendanceBonus: allPerfect ? num(config.attendanceBonus || 0) : 0,
       overtimeHours: overtimeHoursMonth,
@@ -1377,6 +1649,7 @@ export async function loadServiceWorkData(serviceId) {
     salary: {
       current: salaryRecord,
       history: [salaryRecord],
+      configSnapshot: snapshotSalaryConfig(config),
     },
     commissionSettlements: (settlements || []).slice(0, 80).map((s) => ({
       id: s.id,
