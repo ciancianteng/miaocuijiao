@@ -45,12 +45,13 @@ body {
 
 .admin-sidebar {
   box-sizing: border-box !important;
+  display: flex !important;
+  flex-direction: column !important;
   width: 220px !important;
   min-width: 220px !important;
   max-width: 220px !important;
   height: 100% !important;
-  overflow-x: hidden !important;
-  overflow-y: auto !important;
+  overflow: hidden !important;
   position: relative !important;
   transform: none !important;
   z-index: 40;
@@ -59,6 +60,25 @@ body {
   background: #09070b !important;
   box-shadow: none !important;
   max-height: none !important;
+}
+
+.admin-sidebar .side-brand {
+  flex: 0 0 auto;
+}
+
+.admin-sidebar .side-nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding-bottom: 8px;
+}
+
+/* Desktop keeps account controls in the top header. */
+.admin-sidebar .side-account {
+  display: none;
 }
 
 .admin-main {
@@ -469,11 +489,15 @@ body[data-admin-section="orders"] #orderManagement {
     overflow-y: auto !important;
   }
 
+  /* Single safe-area owner on mobile: header + fixed sidebar (not body).
+     Avoids black empty band above the topbar from body padding-top. */
   body {
     height: auto !important;
     min-height: 100dvh !important;
     overflow: auto !important;
     overflow-x: hidden !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
   }
 
   .admin-shell {
@@ -489,16 +513,18 @@ body[data-admin-section="orders"] #orderManagement {
   .admin-sidebar {
     position: fixed !important;
     left: 0 !important;
-    /* Body already applies safe-area padding; pin drawer to the padded content top. */
     top: 0 !important;
     bottom: 0 !important;
     z-index: 90 !important;
-    width: 220px !important;
-    min-width: 220px !important;
+    width: min(220px, 86vw) !important;
+    min-width: 0 !important;
     max-width: 220px !important;
     height: 100% !important;
+    height: 100dvh !important;
     max-height: 100dvh !important;
-    padding-top: 18px;
+    padding-top: max(14px, env(safe-area-inset-top, 0px)) !important;
+    padding-bottom: max(12px, env(safe-area-inset-bottom, 0px)) !important;
+    padding-left: max(12px, env(safe-area-inset-left, 0px)) !important;
     transform: translateX(-105%) !important;
     transition: transform 0.2s ease !important;
     box-shadow: 24px 0 60px rgba(0, 0, 0, 0.45) !important;
@@ -514,6 +540,47 @@ body[data-admin-section="orders"] #orderManagement {
     inset: 0;
     z-index: 85;
     background: rgba(0, 0, 0, 0.46);
+  }
+
+  .admin-sidebar .side-account {
+    display: grid !important;
+    gap: 8px;
+    flex: 0 0 auto;
+    margin-top: 8px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .admin-sidebar .side-account .admin-text-btn {
+    width: 100%;
+    justify-content: center;
+    height: 36px;
+    min-height: 36px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.04);
+    color: #f3d6e6;
+    padding: 0 12px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .admin-sidebar .side-account .admin-text-btn-danger {
+    color: #ffb4c6;
+    border-color: rgba(255, 143, 163, 0.28);
+  }
+
+  .admin-sidebar .side-account .admin-profile-menu {
+    position: relative;
+  }
+
+  .admin-sidebar .side-account .admin-profile-dropdown {
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: calc(100% + 8px);
+    width: 100%;
   }
 
   .admin-main {
@@ -543,20 +610,24 @@ body[data-admin-section="orders"] #orderManagement {
     cursor: pointer;
   }
 
+  /* Compact topbar: menu + logo + page title + bell */
   .admin-header {
     height: auto !important;
-    min-height: 56px !important;
+    min-height: 52px !important;
     max-height: none !important;
-    padding: 10px !important;
+    padding: max(8px, env(safe-area-inset-top, 0px)) 10px 8px !important;
     flex-wrap: nowrap !important;
     gap: 8px !important;
     overflow: hidden !important;
   }
   .admin-header-brand {
     display: inline-flex !important;
-    max-width: 34vw;
+    flex: 0 0 auto !important;
+    max-width: none !important;
     min-width: 0;
-    flex: 0 1 auto;
+  }
+  .admin-header-brand-text {
+    display: none !important;
   }
   .admin-header .admin-title-block {
     flex: 1 1 auto;
@@ -569,9 +640,23 @@ body[data-admin-section="orders"] #orderManagement {
     overflow: hidden !important;
     text-overflow: ellipsis !important;
   }
-  .admin-header .admin-text-btn {
-    padding: 0 8px;
-    font-size: 12px;
+  .admin-header .topbar-actions {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-width: 0;
+    gap: 0 !important;
+    margin-left: 0 !important;
+  }
+  .admin-header .topbar-actions > .admin-profile-menu,
+  .admin-header .topbar-actions > [data-admin-logout] {
+    display: none !important;
+  }
+  .admin-header .admin-notice {
+    flex: 0 0 36px;
+  }
+  #adminNoticePanel.admin-notice-panel,
+  .admin-notice-panel {
+    top: calc(52px + env(safe-area-inset-top, 0px)) !important;
   }
 
   .admin-content {
@@ -628,22 +713,14 @@ body[data-admin-section="orders"] #orderManagement {
 
   .admin-header .topbar-actions {
     width: auto !important;
-    flex: 0 1 auto;
+    flex: 0 0 auto;
     min-width: 0;
     justify-content: flex-end;
     flex-wrap: nowrap !important;
-    gap: 6px;
+    gap: 0;
   }
   .admin-header .admin-notice {
     flex: 0 0 36px;
-  }
-}
-
-@media (max-width: 420px) {
-  .admin-header .admin-profile-menu .admin-text-btn {
-    max-width: 4.8em;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 }
 

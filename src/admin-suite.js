@@ -2474,7 +2474,7 @@
       var notification=e.target.closest('[data-admin-notifications]');if(notification){var dashNav=document.querySelector('.side-nav [data-section="dashboard"]');if(dashNav)dashNav.click();return;}
       var profileToggle=e.target.closest('[data-admin-profile-toggle]');if(profileToggle){profileToggle.closest('.admin-profile-menu').classList.toggle('open');return;}
       if(!e.target.closest('.admin-profile-menu'))document.querySelectorAll('.admin-profile-menu.open').forEach(function(menu){menu.classList.remove('open')});
-      var profileJump=e.target.closest('.admin-profile-dropdown [data-section]');if(profileJump){var menu=profileJump.closest('.admin-profile-menu');if(menu)menu.classList.remove('open');if(window.MCJAdminActivateSection)window.MCJAdminActivateSection(profileJump.dataset.section);return;}
+      var profileJump=e.target.closest('.admin-profile-dropdown [data-section]');if(profileJump){var menu=profileJump.closest('.admin-profile-menu');if(menu)menu.classList.remove('open');if(window.innerWidth<1024)document.body.classList.remove('admin-sidebar-open');if(window.MCJAdminActivateSection)window.MCJAdminActivateSection(profileJump.dataset.section);return;}
       var jump=e.target.closest('.todo-item[data-section],.activity-item[data-section]');if(jump){var nav=document.querySelector('.side-nav [data-section="'+jump.dataset.section+'"]');if(nav)nav.click();return;}
       var bossMore=e.target.closest('[data-boss-more]');
       if(bossMore){
