@@ -135,7 +135,7 @@
     if (!document.head.querySelector('link[data-mcj-nav-safe="1"]')) {
       var navCss = document.createElement("link");
       navCss.rel = "stylesheet";
-      navCss.href = "/src/mcj-safe-area.css?v=20261008nav1";
+      navCss.href = "/src/mcj-safe-area.css?v=20261201adminNavMobile1";
       navCss.setAttribute("data-mcj-nav-safe", "1");
       document.head.appendChild(navCss);
     }
