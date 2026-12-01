@@ -454,13 +454,33 @@
     font-size: 18px;
   }
 
+  #playerManagement .player-admin-page {
+    gap: 8px !important;
+  }
+
   #playerManagement .player-filter-panel {
-    padding: 10px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
   }
 
   #playerManagement .player-filter-main {
-    flex-wrap: wrap !important;
-    gap: 6px !important;
+    flex-wrap: nowrap !important;
+    gap: 4px !important;
+  }
+
+  #playerManagement .player-filter-drawer {
+    margin-top: 6px;
+    padding: 8px;
+  }
+
+  #playerManagement .player-filter-grid {
+    gap: 6px;
+  }
+
+  #playerManagement .player-filter-actions {
+    margin-top: 6px;
+    gap: 6px;
   }
   #playerManagement .player-filter-main [data-player-scope] {
     flex: 1 1 120px !important;
@@ -527,24 +547,87 @@
     white-space: nowrap;
   }
 
-  #playerManagement .player-pagination.compact {
-    width: 100% !important;
-    max-width: 100% !important;
-    min-width: 0 !important;
-    box-sizing: border-box;
-    flex-wrap: wrap;
+  /* Keep shell from clipping; only list content clips horizontally */
+  #playerManagement .player-table-shell {
+    overflow: visible !important;
+    background: transparent !important;
   }
 
   #playerManagement .player-table-wrap {
     overflow: visible !important;
+    overflow-x: clip !important;
     max-height: none !important;
     height: auto !important;
     min-height: 0 !important;
     border: 0;
-    background: transparent;
+    background: transparent !important;
     touch-action: pan-y;
     overscroll-behavior: auto;
     -webkit-overflow-scrolling: auto;
+  }
+
+  /* Match admin-main so the list/footer don't show a darker band */
+  body[data-admin-section="players"] #section-players > .panel,
+  #playerManagement,
+  #playerManagement .player-admin-page {
+    background: transparent !important;
+  }
+
+  #playerManagement .player-pagination.compact {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    justify-content: flex-start !important;
+    gap: 8px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    margin: 2px 0 0 !important;
+    padding: 10px 12px !important;
+    box-sizing: border-box !important;
+    flex-wrap: nowrap !important;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    background: transparent !important;
+    overflow: hidden !important;
+  }
+
+  #playerManagement .player-pagination.compact > span {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    line-height: 1.3;
+  }
+
+  #playerManagement .player-pagination.compact > div {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 6px !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+
+  #playerManagement .player-pagination.compact .admin-select {
+    flex: 1 1 auto !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: 120px !important;
+  }
+
+  #playerManagement .player-pagination.compact .admin-select-trigger {
+    width: 100% !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    box-sizing: border-box;
+  }
+
+  #playerManagement .player-pagination.compact .mini-btn {
+    flex: 0 0 auto !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    padding: 0 10px !important;
   }
 
   #playerManagement .player-data-table {
@@ -612,9 +695,14 @@
   }
 
   #playerManagement .player-data-table td.player-pick { order: 0; flex: 0 0 auto; align-self: center; }
-  #playerManagement .player-data-table td.avatar-cell { order: 1; flex: 0 0 auto; align-self: flex-start; }
+  #playerManagement .player-data-table td.avatar-cell { order: 1; flex: 0 0 auto; align-self: center; }
   #playerManagement .player-data-table td.player-name-cell { order: 2; flex: 1 1 0; min-width: 0; }
-  #playerManagement .player-data-table td.player-action-cell { order: 3; flex: 0 0 auto; align-self: flex-start; margin-left: auto; }
+  #playerManagement .player-data-table td.player-action-cell {
+    order: 3;
+    flex: 0 0 auto;
+    align-self: center !important;
+    margin-left: auto;
+  }
   #playerManagement .player-data-table td.player-id,
   #playerManagement .player-data-table td.player-level,
   #playerManagement .player-data-table td.player-audit,
@@ -733,11 +821,12 @@
 
   #playerManagement .player-ops {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-start;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    align-items: center;
     gap: 6px;
-    width: 100% !important;
-    max-width: 100% !important;
+    width: auto !important;
+    max-width: none !important;
     min-width: 0 !important;
     box-sizing: border-box;
   }
@@ -747,13 +836,13 @@
     position: static !important;
     right: auto !important;
     width: auto !important;
-    max-width: 100% !important;
+    max-width: none !important;
     min-width: 0 !important;
     box-shadow: none !important;
   }
 
   #playerManagement .player-pagination {
     color: #f3e7ee;
-    font-size: 14px;
+    font-size: 13px;
   }
 }
