@@ -281,6 +281,7 @@ async function rows(opts = {}) {
       : { count: 0, dates: [], expectedDays: 0, unverified: !hasHistorySource && month < shanghaiMonth() };
     const absenceCount = absence.count;
     const expectedDays = num(absence.expectedDays);
+    const hasWorkDays = Array.isArray(staffConfig.workDays) && staffConfig.workDays.length > 0;
     const allPerfect =
       expectedDays > 0 &&
       actualDays >= expectedDays &&
