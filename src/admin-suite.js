@@ -1247,20 +1247,48 @@
     var drawer=document.getElementById('playerDetailDrawer');
     if(!drawer||drawer.hidden||!drawer.classList.contains('open')) return;
     var vv=window.visualViewport;
+    var mobile=window.matchMedia&&window.matchMedia('(max-width:767px)').matches;
     if(!vv){
       drawer.style.top='0px';
-      drawer.style.height='';
-      drawer.style.maxHeight='';
+      drawer.style.left=mobile?'0px':'';
+      drawer.style.right=mobile?'0px':'';
+      drawer.style.width=mobile?'100%':'';
+      drawer.style.height=mobile?'100dvh':'';
+      drawer.style.maxHeight=mobile?'100dvh':'';
       drawer.style.setProperty('--mcj-kb','0px');
       return;
     }
+    /* Pin to visualViewport so iOS URL-bar / keyboard does not leave a black dead zone.
+       Use VV box only — body safe-area is cleared while drawer is open. */
     var top=Math.max(0, vv.offsetTop||0);
     var height=Math.max(240, vv.height||window.innerHeight||0);
     drawer.style.top=top+'px';
     drawer.style.height=height+'px';
     drawer.style.maxHeight=height+'px';
+    if(mobile){
+      drawer.style.left='0px';
+      drawer.style.right='0px';
+      drawer.style.width='100%';
+    }
     var kb=Math.max(0, (window.innerHeight||0) - vv.height - (vv.offsetTop||0));
     drawer.style.setProperty('--mcj-kb', kb+'px');
+  }
+  function withPlayerDetailTimeout(promise,ms,label){
+    return new Promise(function(resolve,reject){
+      var done=false;
+      var timer=setTimeout(function(){
+        if(done)return;
+        done=true;
+        reject(new Error((label||'请求')+'超时，请重试'));
+      },ms||20000);
+      Promise.resolve(promise).then(function(v){
+        if(done)return;
+        done=true;clearTimeout(timer);resolve(v);
+      },function(err){
+        if(done)return;
+        done=true;clearTimeout(timer);reject(err);
+      });
+    });
   }
   function openPlayerDetail(playerId,mode,focus){
     var drawer=ensurePlayerDetailDrawer();
@@ -1279,11 +1307,17 @@
         return;
       }
       var paint=function(){
-        if(Detail&&Detail.render){
-          drawer.innerHTML=Detail.render(detail,mode||'view',focus||'');
-        }else{
-          var item=normalizePlayerAdmin(detail);
-          drawer.innerHTML=playerDetailHtml(item,mode||'view',focus||'');
+        try{
+          if(Detail&&Detail.render){
+            drawer.innerHTML=Detail.render(detail,mode||'view',focus||'');
+          }else{
+            var item=normalizePlayerAdmin(detail);
+            drawer.innerHTML=playerDetailHtml(item,mode||'view',focus||'');
+          }
+        }catch(paintErr){
+          drawer.innerHTML='<div class="player-drawer-head"><div><h2>陪玩详情</h2><p>资料渲染失败</p></div><button class="mini-btn" type="button" data-player-drawer-close>关闭</button></div><div class="admin-sync-note">资料已返回但页面渲染失败：'+esc((paintErr&&paintErr.message)||paintErr||'未知错误')+'</div><div class="player-drawer-actions"><button class="btn" type="button" data-player-action="view" data-player-id="'+esc(playerId)+'">重试</button><button class="btn" type="button" data-player-drawer-close>关闭</button></div>';
+          syncPlayerDrawerViewport();
+          return;
         }
         syncPlayerDrawerViewport();
         if(focus){
@@ -1303,7 +1337,7 @@
       paint();
     };
     if(Detail&&Detail.fetchDetail){
-      Detail.fetchDetail(playerId).then(function(res){
+      withPlayerDetailTimeout(Detail.fetchDetail(playerId),20000,'陪玩资料').then(function(res){
         var detail=res.detail||res.player||res;
         // refresh list row cache
         var idx=(playerAdminState.rows||[]).findIndex(function(item){return String(item.id)===String(playerId)});

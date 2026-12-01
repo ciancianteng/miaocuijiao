@@ -1769,8 +1769,8 @@ body[data-admin-section="players"] .player-data-table th:nth-child(14){z-index:8
 /* Mounted on document.body. z-index above admin sidebar/overlays so iPhone can scroll the full detail. */
 .player-detail-drawer{position:fixed;right:0;top:0;bottom:auto;z-index:120000;width:min(560px,92vw);max-width:100%;height:100%;height:100dvh;max-height:100dvh;display:flex;flex-direction:column;overflow:hidden;background:#101014;border-left:1px solid rgba(255,255,255,.10);box-shadow:-28px 0 80px rgba(0,0,0,.45);padding:max(18px,env(safe-area-inset-top,0px)) 18px 0;box-sizing:border-box;--mcj-kb:0px;-webkit-transform:translateZ(0);transform:translateZ(0);}
 .player-detail-drawer[hidden]{display:none!important;}
-.player-detail-drawer form[data-player-detail-form]{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;height:100%;max-height:100%;overflow:hidden;padding-bottom:0;}
-.player-drawer-scroll{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:calc(16px + env(safe-area-inset-bottom,0px));overscroll-behavior:contain;touch-action:pan-y;}
+.player-detail-drawer form[data-player-detail-form]{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0;width:100%;height:100%;max-height:100%;overflow:hidden;padding-bottom:0;box-sizing:border-box;}
+.player-drawer-scroll{flex:1 1 auto;min-width:0;min-height:0;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:calc(16px + env(safe-area-inset-bottom,0px));overscroll-behavior:contain;touch-action:pan-y;}
 html.player-drawer-open,
 html.player-drawer-open body{
   overflow:hidden!important;
@@ -1946,13 +1946,17 @@ body.player-drawer-open{
 }
 @media(max-width:767px){
   .player-detail-drawer{
-    left:0;
-    right:0;
-    width:100%;
-    max-width:100%;
+    left:0!important;
+    right:0!important;
+    width:100%!important;
+    max-width:100%!important;
+    min-width:0!important;
+    height:100dvh!important;
+    max-height:100dvh!important;
     padding:max(14px,env(safe-area-inset-top,0px)) 12px 0;
     border-left:0;
     border-radius:0;
+    box-sizing:border-box!important;
   }
   .player-drawer-scroll{padding-bottom:calc(28px + env(safe-area-inset-bottom,0px));}
   .admin-service-price-row{grid-template-columns:1fr;gap:6px;align-items:stretch;}
@@ -3001,4 +3005,35 @@ body[data-admin-section="players"] .player-data-table.player-data-table-compact 
   .boss-data-table.boss-data-table-compact td.boss-extra{display:none!important}
   .boss-data-table.boss-data-table-compact .boss-card-uid{display:block;margin-top:2px;color:#9f949c;font-size:12px}
   .boss-pagination.compact{border:1px solid rgba(255,255,255,.07);border-radius:10px}
+}
+
+/* ===== MCJ admin mobile blank-band kill v20261201 =====
+   Neutralize leftover desktop calc(100vh - N) floors that create empty stretch
+   below short mobile card lists (players / bosses / records). */
+@media (max-width: 900px) {
+  body[data-admin-section="players"] .player-table-wrap,
+  body[data-admin-section="players"] .player-table-shell .player-table-wrap,
+  #playerManagement .player-table-wrap {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  body[data-admin-section="players"] .player-admin-compact,
+  #playerManagement .player-admin-compact {
+    min-height: 0 !important;
+  }
+  .boss-admin-page.compact,
+  .boss-table-wrap,
+  .boss-table-shell .table-wrap {
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+  }
+  .service-record-admin,
+  .service-record-table-wrap {
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+  }
 }

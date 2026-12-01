@@ -1,4 +1,4 @@
-/* mcj-sw 20261128adminHeaderBal1
+/* mcj-sw 20261201adminMobileFix1
    MCJ service worker — installability + Web Push
    Do NOT rewrite navigations to "/". Portal PWAs (companion / customer-service /
    admin) must keep their own start_url paths when launched from the home screen.

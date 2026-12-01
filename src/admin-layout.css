@@ -456,17 +456,32 @@ body[data-admin-section="orders"] #orderManagement {
   }
 }
 
-/* ----- Tablet / mobile drawer ----- */
+/* ----- Tablet / mobile drawer -----
+   Root cause of large blank bands: nested min-height:100vh/100dvh on
+   html/body/shell/main with overflow:visible stretched empty document height,
+   while body safe-area padding + translucent status bar squeezed the header.
+   Keep ONE document scroll + content-sized shell (no stacked 100dvh floors). */
 @media (max-width: 1023px) {
+  html {
+    height: auto !important;
+    min-height: 100% !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+  }
+
   body {
+    height: auto !important;
+    min-height: 100dvh !important;
     overflow: auto !important;
     overflow-x: hidden !important;
   }
 
   .admin-shell {
     display: block !important;
+    width: 100% !important;
     height: auto !important;
-    min-height: 100vh !important;
+    min-height: 0 !important;
+    max-height: none !important;
     overflow: visible !important;
     grid-template-columns: none !important;
   }
@@ -502,16 +517,20 @@ body[data-admin-section="orders"] #orderManagement {
   }
 
   .admin-main {
-    height: auto !important;
-    min-height: 100vh !important;
-    overflow: visible !important;
+    display: block !important;
     width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
   }
 
   .admin-mobile-menu {
     display: inline-flex !important;
     align-items: center;
     justify-content: center;
+    flex: 0 0 auto;
     height: 36px;
     min-height: 36px;
     padding: 0 12px;
@@ -531,18 +550,24 @@ body[data-admin-section="orders"] #orderManagement {
     padding: 10px !important;
     flex-wrap: nowrap !important;
     gap: 8px !important;
-    overflow: visible !important;
+    overflow: hidden !important;
   }
   .admin-header-brand {
     display: inline-flex !important;
-    max-width: 42vw;
+    max-width: 34vw;
+    min-width: 0;
+    flex: 0 1 auto;
   }
   .admin-header .admin-title-block {
     flex: 1 1 auto;
     min-width: 0;
+    overflow: hidden;
   }
   .admin-header h1 {
     font-size: 16px !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
   }
   .admin-header .admin-text-btn {
     padding: 0 8px;
@@ -550,7 +575,11 @@ body[data-admin-section="orders"] #orderManagement {
   }
 
   .admin-content {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
     padding: 16px !important;
+    box-sizing: border-box !important;
   }
 
   .admin-content .admin-final-grid,
@@ -559,6 +588,14 @@ body[data-admin-section="orders"] #orderManagement {
   .admin-content .admin-chart-grid,
   .admin-content .dashboard-trends {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  /* Detail drawers own safe-area; avoid body inset stacking a black band. */
+  html.player-drawer-open,
+  html.player-drawer-open body,
+  body.player-drawer-open {
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
   }
 }
 
@@ -610,32 +647,10 @@ body[data-admin-section="orders"] #orderManagement {
   }
 }
 
-/* Phone keyboard: do not lock the document to the keyboard-shrunk viewport. */
+/* Phone keyboard: keep document scrollable; do NOT re-impose nested 100dvh floors
+   (that was recreating the blank stretch band after the rules above). */
 @media (max-width: 1023px) {
-  html {
-    height: auto !important;
-    min-height: 100dvh !important;
-    overflow-x: hidden !important;
-    overflow-y: auto !important;
-  }
-
-  body {
-    height: auto !important;
-    min-height: 100dvh !important;
-    overflow-x: hidden !important;
-    overflow-y: auto !important;
-  }
-
-  .admin-shell,
-  .admin-main {
-    height: auto !important;
-    min-height: 100dvh !important;
-    max-height: none !important;
-    overflow: visible !important;
-  }
-
   .admin-sidebar {
-    height: auto !important;
     top: 0 !important;
     bottom: 0 !important;
   }
